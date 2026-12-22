@@ -54,7 +54,7 @@ directory that holds `libunwind` (in `~/.cargo/config.toml`: `[target.powerpc64-
 rustflags = ["-L", "native=/QOpenSys/QIBM/ProdData/TextSearch/server1/libc"]`).  On AIX and
 PASE, build the release without link-time optimisation (`CARGO_PROFILE_RELEASE_LTO=off cargo
 build --release -p solstice`: the XCOFF linker refuses it), and know that IBM i's root file system keeps no holes, so a disk image
-there takes its full size.  What a host lacks -- a guest LAN connection on FreeBSD, AIX and PASE, TAP-Windows6 on a
+there takes its full size.  What a host lacks -- a guest LAN connection on AIX and PASE, TAP-Windows6 on a
 Windows that has not installed it ([the LAN port on Windows](docs/windows-networking.md)) -- the
 machine runs without, and says so when it boots ([The host](docs/architecture.md#the-host)).
 On Linux, FreeBSD, Windows and macOS, the [front panel](docs/running.md#the-front-panel)
@@ -335,7 +335,7 @@ that changes it:
 | console | one 3179-2 at twinax port 0, switch setting 0, on the 266C-001 workstation controller, served to a TN5250 client on port 2323 | `--station 0.0=TYPE-MODEL:PORT` replaces it; `--station P.S=TYPE-MODEL:PORT` adds a display |
 | printer | one 3812-1 at twinax port 3, switch setting 0; its jobs go into `printers/3.0/` | `--remove-printer 3.0` leaves it out; `--printer 3.0=TYPE-MODEL` names its model; `--printer P.S` adds another |
 | sockets | every listener on `127.0.0.1` only: the console's, and the control port the front panel and the commands use | `--listen A[,B...]`, `--control-port N` |
-| LAN adapter | none on Linux, FreeBSD and Windows; 2723-001 with shared NAT on macOS | `--ethernet TAP` on Linux and Windows (a TAP-Windows6 adapter: [the LAN port on Windows](docs/windows-networking.md)); on macOS, choose another `[lan] mode` or `none` ([configuration](docs/configuration.md#the-lan-port)) |
+| LAN adapter | none on Linux, FreeBSD and Windows; 2723-001 with shared NAT on macOS | `--ethernet TAP` on Linux, FreeBSD and Windows (a TAP-Windows6 adapter: [the LAN port on Windows](docs/windows-networking.md)); on macOS, choose another `[lan] mode` or `none` ([configuration](docs/configuration.md#the-lan-port)) |
 | identity | a serial number and system unique ID chosen at random, as a machine leaves the factory | `--serial`, `--unique-id`, `--factory-blank` |
 
 The console is at port 0, address 0, where the system looks for it.  Every listener binds to

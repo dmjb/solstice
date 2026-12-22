@@ -798,12 +798,9 @@ printer -- its address, device and output folder, its lamp lit while a writer ho
 ## A network for the system
 
 A machine that declares the 2723 LAN card (`[lan]`, or on Linux `init --ethernet TAP`) gives the system a
-LAN line. On Linux, `[lan] tap` connects the port to a host TAP interface (configuration.md,
+LAN line. On Linux and FreeBSD, `[lan] tap` connects the port to a host TAP interface (configuration.md,
 [The LAN port](configuration.md#the-lan-port)).  The host then reaches the system over that
 interface as it would reach any host on the segment.  Measured on V4R5 and V4R4.
-
-On FreeBSD a declared LAN card stays disconnected.  Solstice has no FreeBSD TAP backend yet.
-The console and control port still work over TCP.
 
 **Linux: the host's side.**  Either make the interface once and let the machine attach to it, which
 needs no privilege at run time:
@@ -824,6 +821,34 @@ sudo capsh --caps="cap_net_admin+eip cap_setpcap,cap_setuid,cap_setgid+ep" \
     -- -c "solstice boot mymachine --ipl A --keyswitch N"
 ```
 
+**FreeBSD: the host's side.**  The wire is a tap(4) interface.  tap(4) takes the interface down
+and drops its addresses each time its device closes -- each time the machine stops -- so the
+host's address goes on a bridge the tap interface is a member of, and the driver brings the tap
+up again when the machine opens it.  Make them once, as root, and the machine attaches as your
+user:
+
+```sh
+sysctl net.link.tap.user_open=1 net.link.tap.up_on_open=1
+ifconfig tap0 create
+ifconfig bridge0 create inet 10.99.0.1/24 addm tap0 up      # the host's address on the segment
+chown $USER /dev/tap0
+```
+
+with `[lan] tap = "tap0"`.  To keep it across reboots, put both sysctls in `/etc/sysctl.conf`,
+`cloned_interfaces="tap0 bridge0"` and `ifconfig_bridge0="inet 10.99.0.1/24 addm tap0 up"` in
+`/etc/rc.conf`, and give the device to the user with a devfs.rules(5) rule.  An address put on
+the tap interface itself is gone after the first run, and the next run's line fails at its
+bring-up with the link down, the cause and the fix in the operator log.  A machine run as root
+can make its own (`create = true`, `host_address`, a name `tapN`), removed when it stops.  A
+refusal names its cause and the fix as on Linux: the sysctl at 0, the device not the user's, the
+device open in another process (`fstat /dev/tap0` names it), a TUN interface, or an interface
+that is no tap (a bridge: make a tap and `ifconfig bridge0 addm tap1`).
+
+Measured under FreeBSD 15.2 (arm64): a V5R4 system with TCP/IP configured on its 2723's line
+answers the host's ping, Telnet and FTP (passive and active, a 4 MB file both ways), and taking
+the tap interface down and up is told as the link going down and coming back; on V4R5 the line
+varies on and off over the wire, run after run (`qa/packs/v4r5-lan-wire.pack`).
+
 At attach the trace names the port's wire, and says when the interface is down, so a
 system whose frames go nowhere is seen before its line varies on; it names the adapter's
 address and where it came from too (`-- BUS: the LAN port's wire: tap sol0 (attached; the
@@ -841,7 +866,7 @@ the port varies on with no wire. A Linux TAP declaration needs Linux; macOS uses
 
 | Cause | The line says | Fix |
 |---|---|---|
-| Not Linux (macOS, Windows, a BSD) | this host cannot attach a Linux TAP interface | on macOS, choose a vmnet mode in `[lan]`; otherwise use Linux or `tap = ""` |
+| Not Linux or FreeBSD (macOS, Windows, another BSD) | this host cannot attach a Linux TAP interface | on macOS, choose a vmnet mode in `[lan]`; otherwise use Linux, FreeBSD or `tap = ""` |
 | `create = true` without CAP_NET_ADMIN | cannot make it: making an interface needs CAP_NET_ADMIN | make it once (`sudo ip tuntap add dev sol0 mode tap user $USER`) and set `create = false`, or run under the `capsh` line above |
 | No such interface (`create = false`) | no such interface -- make it once | `sudo ip tuntap add dev sol0 mode tap user $USER; sudo ip link set sol0 up` |
 | Another user's TAP interface | it belongs to root (uid 0), not to you | `sudo ip tuntap del dev sol0 mode tap`, then add it again with `user $USER` |

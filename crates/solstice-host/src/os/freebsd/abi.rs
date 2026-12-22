@@ -89,3 +89,35 @@ pub(crate) const VMIN: usize = 16;
 pub(crate) const RTLD_NOW: c_int = 2;
 
 pub(crate) const NON_UTF8_NAMES: bool = true;
+
+// errno values the TAP wire tells apart
+pub(crate) const EPERM: i32 = 1;
+pub(crate) const ENOENT: i32 = 2;
+pub(crate) const EIO: i32 = 5;
+pub(crate) const EACCES: i32 = 13;
+pub(crate) const EBUSY: i32 = 16;
+pub(crate) const EEXIST: i32 = 17;
+pub(crate) const ENODEV: i32 = 19;
+pub(crate) const EINVAL: i32 = 22;
+pub(crate) const ENOTTY: i32 = 25;
+pub(crate) const EADDRINUSE: i32 = 48;
+pub(crate) const ENETDOWN: i32 = 50;
+pub(crate) const EHOSTDOWN: i32 = 64;
+
+// An interface's address and state over a socket's requests (sys/sockio.h, net/if.h), and the
+// tap(4) control device's (net/if_tap.h).
+pub(crate) const AF_INET: c_int = 2;
+pub(crate) const SOCK_DGRAM: c_int = 2;
+/// `struct ifreq`: the name (IFNAMSIZ 16), then a 16-byte union.
+pub(crate) const IFREQ_SIZE: usize = 32;
+/// `struct in_aliasreq`: the name, then the address, broadcast and mask (`sockaddr_in`s), then
+/// the CARP vhid.
+pub(crate) const IN_ALIASREQ_SIZE: usize = 68;
+pub(crate) const SIOCGIFFLAGS: u64 = 0xc020_6911;
+pub(crate) const SIOCSIFFLAGS: u64 = 0x8020_6910;
+pub(crate) const SIOCAIFADDR: u64 = 0x8044_692b;
+pub(crate) const IFF_UP: u16 = 0x1;
+/// tap(4): the interface's name, into a `struct ifreq`; a tun(4) device does not take it.
+pub(crate) const TAPGIFNAME: u64 = 0x4020_745d;
+/// tap(4): destroy the interface on the device's last close.
+pub(crate) const TAPSTRANSIENT: u64 = 0x8004_7462;

@@ -1,6 +1,7 @@
-//! FreeBSD on 64-bit hosts. Use the shared Unix implementation and no guest LAN backend.
+//! FreeBSD on 64-bit hosts. Use the shared Unix implementation, with tap(4) as the LAN port's wire.
 
 pub(crate) mod abi;
+pub(crate) mod tap;
 #[cfg(test)]
 mod tests;
 
@@ -29,16 +30,10 @@ pub(crate) mod imp {
 
     pub(crate) mod net {
         use crate::net::Wire;
-        pub(crate) use super::super::super::no_tap as tap;
         pub(crate) use super::super::super::no_vmnet as vmnet;
-        pub(crate) use super::super::super::unix::net::REFUSAL;
-        pub(crate) const WIRES: &[Wire] = &[];
+        pub(crate) use super::super::super::unix::net::{no_network, REFUSAL};
+        pub(crate) use super::super::tap;
+        pub(crate) const WIRES: &[Wire] = &[Wire::Tap];
         pub(crate) const LOOPBACK_NET: bool = false;
-        pub(crate) fn no_network() -> Option<String> {
-            Some(
-                "Solstice has no FreeBSD guest LAN backend yet -- use TAP on Linux or Windows, or vmnet on macOS"
-                    .to_string(),
-            )
-        }
     }
 }
