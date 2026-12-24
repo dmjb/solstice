@@ -955,6 +955,10 @@ impl solstice_formats::state::State for Router {
     }
 }
 
+/// The version of the CISC machine's state from which an IOP's inbound path carries the pages of
+/// the requests not yet completed ([`ConsoleInbound::held`]).
+pub const HELD_PAGES_STATE_VERSION: u16 = 16;
+
 /// The console's inbound path: the records the workstation function's RISC controller composes
 /// go to the system as IOP-originated IPCF requests, written into pages the system lends the
 /// unit (`CiscBus::deliver_outbox`).
@@ -1016,7 +1020,9 @@ impl ConsoleInbound {
         self.next_page = r.u64()? as usize;
         self.next_rid = r.u32()?;
         self.console_local = r.get()?;
-        self.held = r.get()?;
+        if r.layout().map_or(true, |v| v >= HELD_PAGES_STATE_VERSION) {
+            self.held = r.get()?;
+        }
         Ok(())
     }
 }
@@ -1106,6 +1112,13 @@ impl Mfiop {
         }
         self.served = r.get()?;
         self.inbound.load_state(r)?;
+        if self.function == Function::Workstation && r.layout().is_some_and(|v| v < HELD_PAGES_STATE_VERSION) {
+            // an older state does not say which lent pages the system has still to read: none is
+            // written again, and the next record asks for storage of its own
+            self.inbound.held.clear();
+            self.inbound.pages.clear();
+            self.inbound.next_page = 0;
+        }
         let acme: Option<AcmePort> = r.get()?;
         if acme.is_some() != self.acme.is_some() {
             return Err(r.error(&format!("the LAN IOP's port is {} here and {} in the state", if self.acme.is_some() { "declared" } else { "absent" }, if acme.is_some() { "present" } else { "absent" })));
@@ -2299,6 +2312,49 @@ mod tests {
             printers,
             ..decl()
         }
+    }
+
+    /// A state of version 15 (v0.6.1's) holds no pages of requests in flight: it is read, and its
+    /// lent pages are let go, since one of them may be a request's the system has yet to read.
+    /// The records waiting, the request ids and the router go on.
+    #[test]
+    fn a_state_from_before_the_held_pages_is_read_and_its_lent_pages_let_go() {
+        let d = workstation(Part::new("3477", "0FC"), Vec::new());
+        let mut m = Mfiop::new(&d).unwrap();
+        m.lines.clear();
+        m.inbound.router = Router::Learnt(VirtualAddress::new(0x1234));
+        m.inbound.pages = vec![0x1000, 0x1200, 0x1400];
+        m.inbound.next_page = 3;
+        m.inbound.next_rid = 7;
+        m.inbound.outbox = vec![solstice_bus::ioa::InboundRecord { buffer: vec![1, 2, 3], ..Default::default() }];
+        let state = |m: &Mfiop| {
+            let mut w = Writer::new();
+            m.save_state(&mut w).unwrap();
+            w.into_bytes()
+        };
+        // the older state is today's without the map: the count of an empty one, cut out where
+        // the inbound path ends
+        let (empty, mut inbound) = (state(&m), Writer::new());
+        m.inbound.save_state(&mut inbound);
+        let inbound = inbound.into_bytes();
+        let mut none = Writer::new();
+        none.put(&BTreeMap::<u32, Vec<u32>>::new());
+        let none = none.into_bytes().len();
+        let end = empty.windows(inbound.len()).position(|w| w == inbound).unwrap() + inbound.len();
+        let old = [&empty[..end - none], &empty[end..]].concat();
+        let mut back = Mfiop::new(&d).unwrap();
+        let mut r = Reader::with_layout(&old, "test", HELD_PAGES_STATE_VERSION - 1);
+        back.load_state(&mut r).unwrap();
+        r.finish().unwrap();
+        assert!(back.inbound.pages.is_empty() && back.inbound.held.is_empty());
+        assert_eq!((back.inbound.router, back.inbound.next_rid, back.inbound.outbox.len()), (m.inbound.router, 7, 1));
+        // today's state keeps both
+        m.inbound.held.insert(6, vec![0x1000, 0x1200, 0x1400]);
+        let now = state(&m);
+        let mut r = Reader::with_layout(&now, "test", HELD_PAGES_STATE_VERSION);
+        back.load_state(&mut r).unwrap();
+        r.finish().unwrap();
+        assert_eq!((&back.inbound.pages, &back.inbound.held), (&m.inbound.pages, &m.inbound.held));
     }
 
     /// Sys Req and Attn go to the console's controller, which refuses them of a station that
