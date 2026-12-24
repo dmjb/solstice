@@ -2211,8 +2211,9 @@ fn ipl(chassis: &mut Chassis, req: &BootRequest, media: &Media, next: Next, how:
 /// carries its card, the 2617 or the 2625; 11: an IOP's state carries the VPD records the
 /// system wrote to it; 12: the processor's clock carries what the SETTODs have moved the time of
 /// day by; 13: the processor's state no longer carries a TDE halfword per SVL CRE; 14: the
-/// processor's HLIC layout carries the frame-word unit the hand-over set).
-const CISC_STATE_VERSION: u16 = 15;
+/// processor's HLIC layout carries the frame-word unit the hand-over set; 16: the workstation
+/// function's state carries the lent pages of the inbound requests not yet completed).
+const CISC_STATE_VERSION: u16 = 16;
 
 /// The sections a CISC snapshot carries, in order; a resume reads every one.  `CENS` is the
 /// wait census (`solstice_machine_impi::Census`), the machine's record of the processor's run.
@@ -2631,6 +2632,18 @@ mod tests {
         assert_eq!(super::Offline::of(&w("tde 061400")), super::Offline::Inspect("tde 061400".into()));
         assert_eq!(super::Offline::of(&w("dis 800000070C64 4")), super::Offline::Inspect("dis 800000070C64 4".into()));
         assert_eq!(super::Offline::of(&w("tasks now")), super::Offline::Inspect("tasks now".into()));
+    }
+
+    /// The run routes a printer's output by its station's LU, the MFIOP attaches the printer on
+    /// its own reckoning of it: the two are the same at every address.
+    #[test]
+    fn a_printer_s_output_is_routed_by_the_lu_the_mfiop_attaches_it_on() {
+        for port in 0..8 {
+            for switch in 0..7 {
+                let address = crate::twinax::Address::new(port.into(), switch.into()).unwrap();
+                assert_eq!(address.lu(), crate::twinax::Lu::from(solstice_machine_impi::mfiop::station_lu(port, switch)), "{address}");
+            }
+        }
     }
 
     /// The system VPD areas real machines' stores kept (SP 0x0A18..0x0A46): a V3R2 A02 installed

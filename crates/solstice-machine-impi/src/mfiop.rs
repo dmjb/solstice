@@ -974,11 +974,27 @@ pub struct ConsoleInbound {
     pub next_rid: u32,
     /// The system's id of the console connection (the OPEN's local id).
     pub console_local: Option<u32>,
+    /// The lent pages each request the system has not completed was written in (record, reply,
+    /// data), by request id: the system's to read until then.  The workstation function's; the
+    /// LAN IOP keeps its own ([`Awaiting::pages`]).
+    pub held: BTreeMap<u32, Vec<u32>>,
 }
 
 impl ConsoleInbound {
     fn new(console: bool) -> ConsoleInbound {
         ConsoleInbound { router: if console { Router::Unlearnt } else { Router::NoConsole }, next_rid: 1, ..Default::default() }
+    }
+
+    /// Take the system's answer to an inbound request, whose pages are then free again: a
+    /// completion (`02`, `42`, or `C2` in error) names the request's id at +4, a refusal of the
+    /// record itself (`82`) the record's address.  `false`: not an answer to one of them.
+    pub fn answered(&mut self, function: u8, word: u32) -> bool {
+        let rid = match function {
+            0x02 | 0x42 | 0xC2 => Some(word),
+            0x82 => self.held.iter().find(|(_, pages)| pages.first() == Some(&word)).map(|(rid, _)| *rid),
+            _ => None,
+        };
+        rid.is_some_and(|rid| self.held.remove(&rid).is_some())
     }
 
     fn save_state(&self, w: &mut Writer) {
@@ -989,6 +1005,7 @@ impl ConsoleInbound {
         w.u64(self.next_page as u64);
         w.u32(self.next_rid);
         w.put(&self.console_local);
+        w.put(&self.held);
     }
 
     fn load_state(&mut self, r: &mut Reader) -> Result<(), StateError> {
@@ -999,6 +1016,7 @@ impl ConsoleInbound {
         self.next_page = r.u64()? as usize;
         self.next_rid = r.u32()?;
         self.console_local = r.get()?;
+        self.held = r.get()?;
         Ok(())
     }
 }
@@ -2621,6 +2639,20 @@ mod tests {
         assert_eq!(&t[4 + 32 * 3..][8..12], &[0xF3, 0xF8, 0xF1, 0xF2], "'3812'");
         assert_eq!(m.printers, vec![0x0100_00FF]);
         assert_eq!((station_key(0, 0), station_lu(1, 0), station_lu(2, 3)), (CONSOLE_KEY, 7, 17));
+    }
+
+    /// Each printer is attached on its address's LU whatever its place in the declaration: the
+    /// controller answered V2R3's ACTLU of the printer at 3.0 (LU 21) "no device" when the
+    /// printers were attached on 1, 2, ....
+    #[test]
+    fn printers_are_attached_on_their_addresses_lus_not_their_places() {
+        let at = |port, switch| Printer { port, switch, part: Part::new("3812", "001") };
+        let m = Mfiop::new(&workstation(Part::new("3477", "0FC"), vec![at(3, 0), at(1, 0), at(2, 3)])).unwrap();
+        let ws = m.workstation.as_ref().unwrap();
+        let mut lus: Vec<u8> = ws.stations().iter().filter(|s| s.printer).map(|s| s.lu).collect();
+        lus.sort_unstable();
+        assert_eq!(lus, [7, 17, 21]);
+        assert_eq!(m.printers, [0x0300_00FF, 0x0100_00FF, 0x0203_00FF]);
     }
 
     /// The RST: the IOP (FFFFFFFF, flags 80), the tape's controller (00FFFFFF) and the tape
