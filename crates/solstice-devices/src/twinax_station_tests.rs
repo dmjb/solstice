@@ -73,6 +73,7 @@ fn command_bytes_decode_as_figure_18_names_them() {
     assert_eq!(Command::decode(0x92), Command::Reset(Device::StripeReader));
     assert_eq!(Command::decode(0x5C), Command::ReadRegisters(Device::Indicators));
     assert_eq!(Command::decode(0x0F), Command::LoadShadowCursor);
+    assert_eq!(Command::decode(0x0D), Command::SearchGeneral(Device::Base));
     assert_eq!(Command::decode(0x0B), Command::Undefined(0x0B));
 }
 
@@ -229,6 +230,68 @@ fn search_next_attribute_and_null_leave_the_position_minus_one_in_the_reference(
     s.receive(&msg(&[POLL]));
     s.receive(&msg(&[LRC, 0x00, 0x09, 0x14, EOQ]));
     assert_eq!(s.registers().2, 4, "the first null at 5");
+}
+
+/// A 3180-2 with `C1 C2 C3 C2 00` at 10, its address counter 10, reference 13 and cursor 12.
+fn searchable() -> TwinaxStation {
+    let mut s = ready("3180", "2");
+    s.receive(&msg(&[LAC, 0, 10, WDLC, 4, 0xC1, 0xC2, 0xC3, 0xC2, EOQ]));
+    s.receive(&msg(&[POLL]));
+    s.receive(&msg(&[LAC, 0, 10, LRC, 0, 13, LCR, 0, 12, EOQ]));
+    s.receive(&msg(&[POLL]));
+    s
+}
+
+const SEARCH: u8 = 0x0D;
+
+#[test]
+fn search_general_puts_the_position_of_a_match_in_the_target_register() {
+    // registers() is (address counter, cursor, reference); the first frame is the stop condition,
+    // then the target, stop and start registers, two bits each
+    for (how, object, mask, registers, what) in [
+        (0b00_10_01_00, 0xC2, 0xFF, (10, 11, 13), "address counter up to reference, into the cursor"),
+        (0b00_00_01_00, 0xC3, 0xFF, (12, 12, 13), "into the address counter"),
+        (0b00_01_01_10, 0xC2, 0xFF, (10, 12, 13), "from the cursor: the stop position is searched too"),
+        (0b00_01_00_01, 0xC2, 0xFF, (10, 12, 13), "down from the reference: the start position is searched too"),
+        (0b00_01_00_10, 0xC2, 0xFF, (10, 12, 11), "down from the cursor to the address counter"),
+        (0b00_01_00_01, 0xC1, 0xFF, (10, 12, 10), "down to the stop position"),
+        (0b01_10_01_00, 0xC1, 0xFF, (10, 11, 13), "stop on mismatch"),
+        (0b00_10_01_00, 0x03, 0x0F, (10, 12, 13), "only the mask's bits are compared"),
+    ] {
+        let mut s = searchable();
+        s.receive(&msg(&[SEARCH, how, object, mask, EOQ]));
+        assert_eq!((s.exception(), s.registers()), (None, registers), "{what}");
+    }
+}
+
+#[test]
+fn search_general_without_a_hit_or_with_a_bad_register_is_an_exception_and_moves_nothing() {
+    let after = |s: &mut TwinaxStation, frames: &[u8]| {
+        s.receive(&msg(frames));
+        (s.exception(), s.registers())
+    };
+    let kept = (10, 12, 13);
+    for (how, object, e) in [
+        (0b00_10_01_00, 0xC9, Exception::NullOrAttribute),
+        (0b00_10_01_00, 0x00, Exception::NullOrAttribute),
+        (0b10_10_01_00, 0xC2, Exception::InvalidCommand),
+        (0b11_10_01_00, 0xC2, Exception::InvalidCommand),
+        (0b00_11_01_00, 0xC2, Exception::InvalidCommand),
+        (0b00_10_11_00, 0xC2, Exception::InvalidCommand),
+        (0b00_10_01_11, 0xC2, Exception::InvalidCommand),
+    ] {
+        assert_eq!(after(&mut searchable(), &[SEARCH, how, object, 0xFF, EOQ]), (Some(e), kept), "{how:08b}");
+    }
+    let mut s = searchable();
+    s.receive(&msg(&[LRC, 0xFF, 0xFF, SEARCH, 0b00_10_01_00, 0xC2, 0xFF, EOQ]));
+    assert_eq!(s.exception(), Some(Exception::InvalidRegister), "the stop register is past the buffer");
+    let cut = after(&mut searchable(), &[SEARCH, 0b00_10_01_00, 0xC2]);
+    assert_eq!(cut, (Some(Exception::InvalidCommand), kept), "a parameter frame is missing");
+    let keyboard = after(&mut searchable(), &[0x20 | SEARCH, 0b00_10_01_00, 0xC2, 0xFF, EOQ]);
+    assert_eq!(keyboard, (Some(Exception::InvalidCommand), kept), "the base alone takes it");
+    let mut old = ready("5251", "11");
+    old.receive(&msg(&[SEARCH, 0b00_10_01_00, 0xC2, 0xFF, EOQ]));
+    assert_eq!(old.exception(), Some(Exception::InvalidCommand), "the 5251-11 does not know it");
 }
 
 #[test]

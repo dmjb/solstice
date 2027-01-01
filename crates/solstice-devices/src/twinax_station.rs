@@ -108,7 +108,7 @@ pub enum Device {
     LightPen,
 }
 
-/// A command byte, named (2.3, Figure 18; 12.4.6 for the shadow cursor).
+/// A command byte, named (2.3, Figure 18; 12.4.6 for the shadow cursor, 12.4.7 for Search General).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Command {
     /// `xxx10000` with bit 7 zero; bit 8 resets a line parity error, bit 9 is ACK.
@@ -134,6 +134,8 @@ pub enum Command {
     ReadToEndOfField(Device),
     ReadRegisters(Device),
     Reset(Device),
+    /// `00001101` (3180-2 family), three parameter frames.
+    SearchGeneral(Device),
     SearchNextAttribute(Device),
     SearchNextNull(Device),
     SetMode(Device),
@@ -187,6 +189,7 @@ impl Command {
             0x08 => Command::ReadData(dev),
             0x0A => Command::ReadToEndOfLine(dev),
             0x0C => Command::ReadDeviceId(dev),
+            0x0D => Command::SearchGeneral(dev),
             0x11 => Command::WriteDataLoadCursor(dev),
             0x12 => Command::Clear(dev),
             0x13 => Command::SetMode(dev),
@@ -242,7 +245,7 @@ pub struct TwinaxModel {
     /// User-accessible buffer positions.
     pub storage: usize,
     /// The 3180-2 family's additions: the second Write Control Data frame, Load Shadow Cursor
-    /// Register, Read Data to the base (12.1).
+    /// Register, Read Data to the base, Search General (12.1).
     pub extended: bool,
     pub logout: Logout,
     /// Frame 2 of the 3180-2 family's Read Data to the model ID (12.4.3.2): style data.  Frames
@@ -798,6 +801,7 @@ impl TwinaxStation {
                 let at = self.regen[from..=to].iter().position(|&b| b == 0).ok_or(Exception::NullOrAttribute)?;
                 self.reference = ((from + at) as u16).wrapping_sub(1);
             }
+            SearchGeneral(Device::Base) if self.model.extended => self.search_general(data)?,
             MoveData(Device::Base) => self.move_data(false)?,
             Exchange(Device::Base) => self.move_data(true)?,
             InsertCharacter(Device::Base) => {
@@ -888,6 +892,35 @@ impl TwinaxStation {
         }
     }
 
+    /// Search General (12.4.7): from the start register to the stop register, both inclusive and in
+    /// either direction, for a byte that matches the object under the mask (or the first that does
+    /// not).  Its position goes to the target register; none found is an operation exception and
+    /// leaves the registers as they were.
+    fn search_general(&mut self, data: &[u8]) -> Result<(), Exception> {
+        let (how, object, mask) = (data[0], data[1], data[2]);
+        let (target, stop, start) = (how >> 4 & 3, how >> 2 & 3, how & 3);
+        // the reserved register and stop conditions
+        if how & 0x80 != 0 || [target, stop, start].contains(&3) {
+            return Err(Exception::InvalidCommand);
+        }
+        let register = |n: u8| match n {
+            0 => self.address_counter,
+            1 => self.reference,
+            _ => self.cursor,
+        };
+        let (from, to) = (self.valid(register(start))?, self.valid(register(stop))?);
+        let on_match = how & 0x40 == 0;
+        let hit = |a: &usize| ((self.regen[*a] ^ object) & mask == 0) == on_match;
+        let found = if from <= to { (from..=to).find(hit) } else { (to..=from).rev().find(hit) };
+        let at = found.ok_or(Exception::NullOrAttribute)? as u16;
+        match target {
+            0 => self.address_counter = at,
+            1 => self.reference = at,
+            _ => self.cursor = at,
+        }
+        Ok(())
+    }
+
     /// Move Data, or Exchange (2.4.22-2.4.23): address counter to cursor, inclusive, onto the
     /// reference counter, upward when the address counter starts at or below the cursor.
     fn move_data(&mut self, exchange: bool) -> Result<(), Exception> {
@@ -950,6 +983,7 @@ fn operands(command: Command, next: Option<u8>, extended: bool) -> usize {
     match command {
         LoadAddressCounter(_) | LoadCursor(_) | LoadReference(_) | ReadImmediateField(_) | WriteImmediateData(_) => 2,
         InsertCharacter(_) | SetMode(_) | LoadShadowCursor => 1,
+        SearchGeneral(_) => 3,
         // 12.4.4.1 bit 8: a second frame follows, on the 3180-2 family (on the 5292 the bit
         // suppresses the space between rows, 8.6)
         WriteControlData(_) => 1 + usize::from(extended && next.is_some_and(|b| b & 0x40 != 0)),
